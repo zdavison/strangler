@@ -1,0 +1,62 @@
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version bump type or explicit version'
+        required: true
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the version bump commit, tag and GitHub release
+      id-token: write # npm OIDC trusted publishing
+    outputs:
+      version: ${{ steps.get-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # pubz needs the previous tag for the changelog
+
+      - uses: oven-sh/setup-bun@v2
+
+      # npm >= 11.5.1 is needed for OIDC trusted publishing. Node 24 ships npm 11.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      # The repo uses pnpm. pubz itself runs with bun.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm run test
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }} # pubz uses the gh CLI to create the GitHub release
+        run: bunx pubz --ci --version ${{ inputs.version }}
+
+      - name: Get published version
+        id: get-version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
